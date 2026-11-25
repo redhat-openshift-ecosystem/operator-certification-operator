@@ -313,9 +313,16 @@ tidy:
 	git diff --exit-code
 
 GOLANGCI_LINT = $(shell pwd)/bin/golangci-lint
-GOLANGCI_LINT_VERSION ?= v2.12.2
-golangci-lint: $(GOLANGCI_LINT)
-$(GOLANGCI_LINT):
+GOLANGCI_LINT_VERSION ?= v2.15.0
+# golangci-lint --version prints the version without the leading "v".
+GOLANGCI_LINT_VERSION_NUM = $(patsubst v%,%,$(GOLANGCI_LINT_VERSION))
+
+.PHONY: golangci-lint
+golangci-lint: ## Download golangci-lint locally if necessary, reinstall it when the pinned version changes.
+	@if [ -s $(GOLANGCI_LINT) ] && [ "$$($(GOLANGCI_LINT) version --short 2>/dev/null)" != "$(GOLANGCI_LINT_VERSION_NUM)" ]; then \
+	        echo "Removing $(GOLANGCI_LINT): the installed version does not match $(GOLANGCI_LINT_VERSION)"; \
+	        rm -f $(GOLANGCI_LINT); \
+	fi
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION))
 
 # go-get-tool will 'go get' any package $2 and install it to $1.

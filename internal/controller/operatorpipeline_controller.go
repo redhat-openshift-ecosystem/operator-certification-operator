@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"time"
 
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/api/v1alpha1"
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/reconcilers"
@@ -36,7 +37,14 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-const operatorPipelineFinalizer = "certification.redhat.com/finalizer"
+const (
+	operatorPipelineFinalizer = "certification.redhat.com/finalizer"
+
+	// requeueDelay is the poll interval used when a resource reconciler asks for
+	// another pass because a resource is not ready yet. It is not a retry
+	// interval: reconcile errors use the controller rate limiter instead.
+	requeueDelay = 10 * time.Second
+)
 
 var log = logf.Log.WithName("controller_operatorpipeline")
 
@@ -150,7 +158,15 @@ func (r *OperatorPipelineReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	// Just return the first error reported. It's the most likely issue that needs to be solved.
-	return ctrl.Result{Requeue: requeueResult}, errResult
+	// controller-runtime ignores the result when the error is not nil and requeues with
+	// backoff, so return the error on its own.
+	if errResult != nil {
+		return ctrl.Result{}, errResult
+	}
+	if requeueResult {
+		return ctrl.Result{RequeueAfter: requeueDelay}, nil
+	}
+	return ctrl.Result{}, nil
 }
 
 func (r *OperatorPipelineReconciler) deleteSCCandClusterRole(ctx context.Context, log logr.Logger) error {
