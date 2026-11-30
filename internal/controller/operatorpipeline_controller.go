@@ -68,6 +68,15 @@ type OperatorPipelineReconciler struct {
 // move the current state of the cluster closer to the desired state.
 func (r *OperatorPipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	reqLogger := logf.FromContext(ctx, "Request.Namespace", req.Namespace, "Request.Name", req.Name)
+
+	// The SCC, ClusterRole and ClusterRoleBinding that the OperatorPipeline owns are
+	// cluster scoped, so their watch events map to an owner request with no namespace.
+	// OperatorPipeline is namespaced, so such a request can never match an object.
+	if req.Namespace == "" {
+		reqLogger.V(1).Info("Ignoring request without a namespace", "name", req.Name)
+		return ctrl.Result{}, nil
+	}
+
 	reqLogger.Info("Reconciling OperatorPipeline")
 
 	currentPipeline := &v1alpha1.OperatorPipeline{}

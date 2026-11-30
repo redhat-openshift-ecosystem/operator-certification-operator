@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/api/v1alpha1"
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/errors"
@@ -20,6 +21,9 @@ import (
 
 const (
 	operatorPipelinesRepo = "https://github.com/redhat-openshift-ecosystem/operator-pipelines.git"
+
+	// gitRepoTimeout bounds the clone, fetch and checkout of the operator-pipelines repository.
+	gitRepoTimeout = 10 * time.Minute
 )
 
 type PipelineGitRepoReconciler struct {
@@ -36,7 +40,7 @@ func NewPipelineGitRepoReconciler(client client.Client, log logr.Logger, scheme 
 	}
 }
 
-func (r *PipelineGitRepoReconciler) Reconcile(_ context.Context, pipeline *v1alpha1.OperatorPipeline) (bool, error) {
+func (r *PipelineGitRepoReconciler) Reconcile(ctx context.Context, pipeline *v1alpha1.OperatorPipeline) (bool, error) {
 	log := r.Log.WithName("gitrepo")
 	gitMount, ok := os.LookupEnv("GIT_REPO_PATH")
 	if !ok {
@@ -44,7 +48,14 @@ func (r *PipelineGitRepoReconciler) Reconcile(_ context.Context, pipeline *v1alp
 		return true, errors.ErrGitRepoPathNotSpecified
 	}
 	gitPath := filepath.Join(gitMount, "operator-pipeline")
-	hash, err := cloneOrPullRepo(gitPath, pipeline.Spec.OperatorPipelinesRelease)
+
+	// The git operations below are network calls that can take minutes. Log them and
+	// bound them so the reconcile worker cannot look stuck.
+	log.Info("cloning or updating the operator-pipelines repository", "path", gitPath, "release", pipeline.Spec.OperatorPipelinesRelease)
+	ctx, cancel := context.WithTimeout(ctx, gitRepoTimeout)
+	defer cancel()
+
+	hash, err := cloneOrPullRepo(ctx, gitPath, pipeline.Spec.OperatorPipelinesRelease)
 	if err != nil {
 		log.Error(err, "Couldn't clone the repository for operator-pipelines")
 		return true, err
@@ -54,9 +65,9 @@ func (r *PipelineGitRepoReconciler) Reconcile(_ context.Context, pipeline *v1alp
 	return false, nil
 }
 
-func cloneOrPullRepo(targetPath string, pipelineRelease string) (string, error) {
+func cloneOrPullRepo(ctx context.Context, targetPath string, pipelineRelease string) (string, error) {
 	// Try to clone first
-	r, err := git.PlainClone(targetPath, false, &git.CloneOptions{
+	r, err := git.PlainCloneContext(ctx, targetPath, false, &git.CloneOptions{
 		URL: operatorPipelinesRepo,
 	})
 	if err != nil && err != git.ErrRepositoryAlreadyExists {
@@ -77,7 +88,7 @@ func cloneOrPullRepo(targetPath string, pipelineRelease string) (string, error) 
 	}
 
 	// Fetching to ensure repo on disk is up to date before we checkout
-	if err := r.Fetch(&git.FetchOptions{Tags: git.AllTags}); err != nil && err != git.NoErrAlreadyUpToDate {
+	if err := r.FetchContext(ctx, &git.FetchOptions{Tags: git.AllTags}); err != nil && err != git.NoErrAlreadyUpToDate {
 		return "", err
 	}
 
