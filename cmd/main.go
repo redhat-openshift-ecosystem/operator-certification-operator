@@ -22,6 +22,7 @@ import (
 	"os"
 
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/api/v1alpha1"
+	"github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/admissionpolicy"
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/controller"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -146,6 +147,18 @@ func main() {
 		Scheme: mgr.GetScheme(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "OperatorPipeline")
+		os.Exit(1)
+	}
+
+	// Restrict OperatorPipeline writes to cluster administrators.
+	// No-op on OpenShift < 4.17 where the ValidatingAdmissionPolicy API is absent.
+	if err := mgr.Add(&admissionpolicy.Runnable{
+		Client:       mgr.GetClient(),
+		Mapper:       mgr.GetRESTMapper(),
+		PodNamespace: admissionpolicy.PodNamespace(),
+		Log:          ctrl.Log,
+	}); err != nil {
+		setupLog.Error(err, "unable to add admission policy runnable")
 		os.Exit(1)
 	}
 	// +kubebuilder:scaffold:builder
