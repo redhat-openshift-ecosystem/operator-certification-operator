@@ -31,10 +31,16 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const (
@@ -57,10 +63,12 @@ type OperatorPipelineReconciler struct {
 // +kubebuilder:rbac:groups=certification.redhat.com,resources=operatorpipelines,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=certification.redhat.com,resources=operatorpipelines/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=certification.redhat.com,resources=operatorpipelines/finalizers,verbs=update
-// +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=core,resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups=image.openshift.io,resources=imagestreams,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=image.openshift.io,resources=imagestreamimports,verbs=create
-// +kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,verbs=*
+// +kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,verbs=create;get;list;watch;update;patch;delete
+// +kubebuilder:rbac:groups=security.openshift.io,resourceNames=pipelines-custom-scc,resources=securitycontextconstraints,verbs=use
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings;clusterroles;clusterrolebindings,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=tekton.dev,resources=pipelines;tasks,verbs=get;list;watch;create;update;patch;delete
 
@@ -243,6 +251,52 @@ func (r *OperatorPipelineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&securityv1.SecurityContextConstraints{}).
 		Owns(&rbacv1.ClusterRole{}).
 		Owns(&rbacv1.ClusterRoleBinding{}).
+		// Changes to the opt-in label of a namespace must reconcile the
+		// OperatorPipelines in that namespace so the privileged SCC grant
+		// follows the label without waiting for another event.
+		Watches(
+			&corev1.Namespace{},
+			handler.EnqueueRequestsFromMapFunc(r.pipelinesInNamespace),
+			builder.WithPredicates(namespaceOptInLabelChanged()),
+		).
 		Named("operator_pipeline").
 		Complete(r)
+}
+
+// pipelinesInNamespace maps a namespace event to reconcile requests for the
+// OperatorPipelines in that namespace.
+func (r *OperatorPipelineReconciler) pipelinesInNamespace(ctx context.Context, ns client.Object) []reconcile.Request {
+	pipelines := &v1alpha1.OperatorPipelineList{}
+	if err := r.List(ctx, pipelines, client.InNamespace(ns.GetName())); err != nil {
+		return nil
+	}
+	reqs := make([]reconcile.Request, 0, len(pipelines.Items))
+	for i := range pipelines.Items {
+		reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{
+			Namespace: pipelines.Items[i].GetNamespace(),
+			Name:      pipelines.Items[i].GetName(),
+		}})
+	}
+	return reqs
+}
+
+// namespaceOptInLabelChanged reports namespace events that create, remove or
+// change the privileged-pipeline opt-in label.
+func namespaceOptInLabelChanged() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			return e.Object.GetLabels()[reconcilers.PrivilegedPipelineLabel] == "true"
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldAllowed := e.ObjectOld.GetLabels()[reconcilers.PrivilegedPipelineLabel] == "true"
+			newAllowed := e.ObjectNew.GetLabels()[reconcilers.PrivilegedPipelineLabel] == "true"
+			return oldAllowed != newAllowed
+		},
+		DeleteFunc: func(e event.DeleteEvent) bool {
+			return e.Object.GetLabels()[reconcilers.PrivilegedPipelineLabel] == "true"
+		},
+		GenericFunc: func(event.GenericEvent) bool {
+			return false
+		},
+	}
 }

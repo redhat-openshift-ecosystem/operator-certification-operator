@@ -44,6 +44,10 @@ spec:
         env:
           - name: GIT_REPO_PATH
             value: "/git"
+          - name: POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
         volumeMounts:
         - mountPath: /git
           name: pipeline-clone-volume

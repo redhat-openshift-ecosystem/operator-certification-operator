@@ -7,10 +7,19 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - namespaces
   - secrets
   verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - admissionregistration.k8s.io
+  resources:
+  - validatingadmissionpolicies
+  - validatingadmissionpolicybindings
+  verbs:
   - create
-  - delete
   - get
   - list
   - patch
@@ -80,7 +89,21 @@ rules:
   resources:
   - securitycontextconstraints
   verbs:
-  - '*'
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - security.openshift.io
+  resourceNames:
+  - pipelines-custom-scc
+  resources:
+  - securitycontextconstraints
+  verbs:
+  - use
 - apiGroups:
   - tekton.dev
   resources:
