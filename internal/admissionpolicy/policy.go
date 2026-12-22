@@ -62,7 +62,9 @@ const (
 	// policy and binding.
 	CRDName = "operatorpipelines.certification.redhat.com"
 
-	denialMessage = "OperatorPipeline writes require cluster administrative privileges."
+	// DenialMessage is returned by both the ValidatingAdmissionPolicy and the
+	// validating webhook when an OperatorPipeline write is rejected.
+	DenialMessage = "OperatorPipeline writes require cluster administrative privileges."
 )
 
 // ErrNotSupported indicates the cluster does not serve the
@@ -142,7 +144,7 @@ func desiredPolicy(podNamespace string) *admissionv1.ValidatingAdmissionPolicy {
 			Validations: []admissionv1.Validation{
 				{
 					Expression: expression(podNamespace),
-					Message:    denialMessage,
+					Message:    DenialMessage,
 				},
 			},
 		},

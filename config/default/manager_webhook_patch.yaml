@@ -1,0 +1,11 @@
+# Exposes the webhook server port. No certificate volume is added: OLM creates
+# the serving certificate and mounts it at the controller-runtime default path.
+- op: add
+  path: /spec/template/spec/containers/0/ports
+  value: []
+- op: add
+  path: /spec/template/spec/containers/0/ports/-
+  value:
+    containerPort: 9443
+    name: webhook-server
+    protocol: TCP

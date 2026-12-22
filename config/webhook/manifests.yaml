@@ -1,0 +1,28 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-certification-redhat-com-v1alpha1-operatorpipeline
+  failurePolicy: Fail
+  name: voperatorpipeline.certification.redhat.com
+  rules:
+  - apiGroups:
+    - certification.redhat.com
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+    resources:
+    - operatorpipelines
+  sideEffects: None
+  timeoutSeconds: 10
