@@ -24,6 +24,7 @@ import (
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/api/v1alpha1"
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/admissionpolicy"
 	"github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/controller"
+	opwebhook "github.com/redhat-openshift-ecosystem/operator-certification-operator/internal/webhook"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -41,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -120,12 +122,20 @@ func main() {
 		metricsServerOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
 	}
 
+	// The webhook certificates are provided by OLM at the controller-runtime
+	// default location (/tmp/k8s-webhook-server/serving-certs).
+	enableWebhooks := os.Getenv("ENABLE_WEBHOOKS") != "false"
+	webhookServer := webhook.NewServer(webhook.Options{
+		TLSOpts: tlsOpts,
+	})
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "ef59679f.redhat.com",
 		Metrics:                metricsServerOptions,
+		WebhookServer:          webhookServer,
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
@@ -162,6 +172,17 @@ func main() {
 		setupLog.Error(err, "unable to add admission policy runnable")
 		os.Exit(1)
 	}
+	// Restrict OperatorPipeline writes to cluster administrators on every
+	// cluster version, including those without the ValidatingAdmissionPolicy API.
+	if enableWebhooks {
+		mgr.GetWebhookServer().Register(opwebhook.Path, &webhook.Admission{
+			Handler: &opwebhook.OperatorPipelineValidator{
+				Client:       mgr.GetClient(),
+				PodNamespace: admissionpolicy.PodNamespace(),
+				Log:          ctrl.Log.WithName("operatorpipeline-webhook"),
+			},
+		})
+	}
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -171,6 +192,14 @@ func main() {
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
 		os.Exit(1)
+	}
+	if enableWebhooks {
+		// Report ready only once the webhook can serve, so a rollout does not
+		// route admission requests to a pod that cannot answer them.
+		if err := mgr.AddReadyzCheck("webhook", mgr.GetWebhookServer().StartedChecker()); err != nil {
+			setupLog.Error(err, "unable to set up webhook ready check")
+			os.Exit(1)
+		}
 	}
 
 	setupLog.Info("starting manager")
